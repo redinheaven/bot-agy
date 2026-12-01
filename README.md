@@ -40,7 +40,7 @@
 ### 准备工作（先确认这 3 样东西）
 1. **电脑里已经装好并登录了 `agy`**：打开电脑终端（PowerShell），输入 `agy` 能正常对话就行。
 2. **有一个 Telegram 机器人**：在 Telegram 里搜索 `@BotFather`，发 `/newbot` 按提示起个名字，它会给你一串长长的钥匙（形如 `123456789:AAxxxxxx`），先复制存好，这叫 `bot_token`。
-3. **准备好程序文件**：把 `bot-agy.exe`、`bot-agy-tray.exe` 和 `config.example.json` 放到一起（如果你是自己从源码编译的，见文末一行命令）。
+3. **下载程序文件**：前往 [Releases 页面下载最新版](https://github.com/redinheaven/bot-agy/releases/latest) 的 **`bot-agy-windows-amd64.zip`**（里面已经打包好 `bot-agy.exe`、`bot-agy-tray.exe` 和 `config.example.json`，下载解压就能用，不需要装 Go）。
 
 ---
 
