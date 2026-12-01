@@ -140,6 +140,13 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 				b.sendPlain(msg.Chat.ID, msg.MessageID, "ℹ️ 当前没有正在运行的任务。")
 			}
 			return
+		case "new", "clear", "reset":
+			if err := b.runner.ResetSession(); err != nil {
+				b.sendPlain(msg.Chat.ID, msg.MessageID, "⚠️ 当前有任务正在运行，请先发 /cancel 终止后再清空上下文。")
+			} else {
+				b.sendPlain(msg.Chat.ID, msg.MessageID, "🧹 已清空上下文，下一条消息将开启全新对话。")
+			}
+			return
 		}
 	}
 
@@ -216,8 +223,9 @@ func formatResult(res runner.Result, err error) string {
 func (b *Bot) helpText() string {
 	return fmt.Sprintf(
 		"bot-agy — 本地 Antigravity CLI 远程桥接\n\n"+
-			"直接发送文本即可在隔离目录中执行：%s\n"+
-			"• /status — 查看当前运行状态与工作目录\n"+
+			"直接发送文本即可连续多轮对话（锁定目录执行：%s）\n"+
+			"• /new    — 清空上下文，开启全新对话（别名 /clear）\n"+
+			"• /status — 查看当前状态、对话轮数与工作目录\n"+
 			"• /cancel — 终止正在运行的任务\n"+
 			"• /help   — 显示本帮助",
 		b.runner.CommandSummary(),
@@ -230,9 +238,14 @@ func (b *Bot) statusText() string {
 	if st.Running {
 		state = fmt.Sprintf("运行中 (Running, %s)", st.Elapsed.Round(time.Second))
 	}
+	session := "全新对话（发送消息后自动进入多轮上下文）"
+	if st.TurnCount > 0 {
+		session = fmt.Sprintf("连续对话中（已聊 %d 轮，发 /new 可清空上下文）", st.TurnCount)
+	}
 	return fmt.Sprintf(
-		"状态: %s\n工作目录: %s\n命令: %s",
+		"状态: %s\n对话: %s\n工作目录: %s\n命令: %s",
 		state,
+		session,
 		b.runner.WorkspaceDir(),
 		b.runner.CommandSummary(),
 	)

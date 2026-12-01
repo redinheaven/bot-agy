@@ -28,21 +28,25 @@ type Result struct {
 
 // Status reports the current state of the runner.
 type Status struct {
-	Running bool
-	Elapsed time.Duration
+	Running   bool
+	Elapsed   time.Duration
+	TurnCount int
 }
 
 // Runner invokes an unmodified local CLI binary one task at a time inside a locked directory.
 type Runner struct {
 	command      string
 	baseArgs     []string
+	continueFlag string
 	workspaceDir string
 	timeout      time.Duration
 
-	mu        sync.Mutex
-	running   bool
-	cancelFn  context.CancelFunc
-	startedAt time.Time
+	mu         sync.Mutex
+	running    bool
+	cancelFn   context.CancelFunc
+	startedAt  time.Time
+	hasSession bool
+	turnCount  int
 }
 
 // New creates a Runner bound to a fixed CLI command, base arguments, and isolated working directory.
@@ -50,6 +54,7 @@ func New(command string, baseArgs []string, workspaceDir string, timeout time.Du
 	return &Runner{
 		command:      command,
 		baseArgs:     slices.Clone(baseArgs),
+		continueFlag: "-c",
 		workspaceDir: workspaceDir,
 		timeout:      timeout,
 	}
@@ -68,17 +73,41 @@ func (r *Runner) CommandSummary() string {
 	return fmt.Sprintf("%s %v", r.command, r.baseArgs)
 }
 
-// Status returns whether a task is currently running and for how long.
+func (r *Runner) buildArgs(useContinue bool, prompt string) []string {
+	args := make([]string, 0, len(r.baseArgs)+2)
+	if useContinue && r.continueFlag != "" {
+		args = append(args, r.continueFlag)
+	}
+	args = append(args, r.baseArgs...)
+	args = append(args, prompt)
+	return args
+}
+
+// Status returns whether a task is currently running and the active conversation turn count.
 func (r *Runner) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.running {
-		return Status{Running: false}
+		return Status{Running: false, TurnCount: r.turnCount}
 	}
 	return Status{
-		Running: true,
-		Elapsed: time.Since(r.startedAt),
+		Running:   true,
+		Elapsed:   time.Since(r.startedAt),
+		TurnCount: r.turnCount,
 	}
+}
+
+// ResetSession clears the multi-turn conversation state so the next prompt starts a fresh session.
+// Returns ErrBusy if a task is currently running.
+func (r *Runner) ResetSession() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running {
+		return ErrBusy
+	}
+	r.hasSession = false
+	r.turnCount = 0
+	return nil
 }
 
 // Cancel terminates the currently running CLI task, if any.
@@ -107,6 +136,7 @@ func (r *Runner) Run(parentCtx context.Context, prompt string) (Result, error) {
 	r.cancelFn = cancel
 	r.startedAt = time.Now()
 	startTime := r.startedAt
+	useContinue := r.hasSession && r.continueFlag != ""
 	r.mu.Unlock()
 
 	defer func() {
@@ -117,10 +147,7 @@ func (r *Runner) Run(parentCtx context.Context, prompt string) (Result, error) {
 		cancel()
 	}()
 
-	args := make([]string, 0, len(r.baseArgs)+1)
-	args = append(args, r.baseArgs...)
-	args = append(args, prompt)
-
+	args := r.buildArgs(useContinue, prompt)
 	cmd := exec.Command(r.command, args...)
 	// Strictly lock working directory to the configured isolated workspace.
 	cmd.Dir = r.workspaceDir
@@ -166,6 +193,13 @@ func (r *Runner) Run(parentCtx context.Context, prompt string) (Result, error) {
 				Duration:  time.Since(startTime),
 			}, waitErr
 		}
+	}
+
+	if !cancelled && !timedOut && exitCode == 0 {
+		r.mu.Lock()
+		r.hasSession = true
+		r.turnCount++
+		r.mu.Unlock()
 	}
 
 	return Result{

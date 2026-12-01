@@ -150,3 +150,44 @@ func TestRunnerMutexAndCancel(t *testing.T) {
 		t.Fatal("cancelled task did not terminate within 5s")
 	}
 }
+
+func TestRunnerMultiTurnAndReset(t *testing.T) {
+	// Verify exact CLI arg ordering for first turn vs continued turn.
+	agy := New("agy", []string{"-p"}, ".", time.Minute)
+	first := agy.buildArgs(false, "hello")
+	if strings.Join(first, "|") != "-p|hello" {
+		t.Fatalf("first turn args = %v, want [-p hello]", first)
+	}
+	cont := agy.buildArgs(true, "follow up")
+	if strings.Join(cont, "|") != "-c|-p|follow up" {
+		t.Fatalf("continued turn args = %v, want [-c -p follow up]", cont)
+	}
+
+	// Verify TurnCount increments on success and resets on ResetSession.
+	t.Setenv("BOT_AGY_TEST_HELPER", "1")
+	ws := t.TempDir()
+	r := New(os.Args[0], []string{"-test.run=TestHelperProcess", "--", "echo"}, ws, 10*time.Second)
+	r.continueFlag = "" // avoid passing -c to go test binary
+
+	if st := r.Status(); st.TurnCount != 0 {
+		t.Fatalf("initial TurnCount = %d, want 0", st.TurnCount)
+	}
+	if _, err := r.Run(context.Background(), "turn 1"); err != nil {
+		t.Fatalf("turn 1 failed: %v", err)
+	}
+	if st := r.Status(); st.TurnCount != 1 {
+		t.Fatalf("after turn 1 TurnCount = %d, want 1", st.TurnCount)
+	}
+	if _, err := r.Run(context.Background(), "turn 2"); err != nil {
+		t.Fatalf("turn 2 failed: %v", err)
+	}
+	if st := r.Status(); st.TurnCount != 2 {
+		t.Fatalf("after turn 2 TurnCount = %d, want 2", st.TurnCount)
+	}
+	if err := r.ResetSession(); err != nil {
+		t.Fatalf("ResetSession failed: %v", err)
+	}
+	if st := r.Status(); st.TurnCount != 0 {
+		t.Fatalf("after reset TurnCount = %d, want 0", st.TurnCount)
+	}
+}
