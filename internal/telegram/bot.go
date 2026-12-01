@@ -22,11 +22,12 @@ type Bot struct {
 	allowedChatID int64
 	runner        *runner.Runner
 
-	api      *tgbotapi.BotAPI
-	ctx      context.Context
-	cancel   context.CancelFunc
-	stopOnce sync.Once
-	wg       sync.WaitGroup
+	httpClient *http.Client
+	api        *tgbotapi.BotAPI
+	ctx        context.Context
+	cancel     context.CancelFunc
+	stopOnce   sync.Once
+	wg         sync.WaitGroup
 }
 
 // New creates a new single-user Telegram bot bridge.
@@ -66,6 +67,8 @@ func (b *Bot) Start() error {
 			ExpectContinueTimeout: 1 * time.Second,
 		},
 	}
+
+	b.httpClient = httpClient
 
 	api, err := tgbotapi.NewBotAPIWithClient(b.token, tgbotapi.APIEndpoint, httpClient)
 	if err != nil {
@@ -119,6 +122,22 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		return
 	}
 
+	// Check for uploaded document or photo first.
+	if fileID, fileName, ok := extractAttachment(msg); ok {
+		if st := b.runner.Status(); st.Running {
+			b.sendPlain(msg.Chat.ID, msg.MessageID,
+				fmt.Sprintf("⚠️ 当前已有任务正在运行（已耗时 %s），请等待完成或发送 /cancel 终止。", st.Elapsed.Round(time.Second)))
+			return
+		}
+		caption := strings.TrimSpace(msg.Caption)
+		b.wg.Add(1)
+		go func(chatID int64, replyToID int, fid, fname, capText string) {
+			defer b.wg.Done()
+			b.executeAttachment(chatID, replyToID, fid, fname, capText)
+		}(msg.Chat.ID, msg.MessageID, fileID, fileName, caption)
+		return
+	}
+
 	text := strings.TrimSpace(msg.Text)
 	if text == "" {
 		return
@@ -162,6 +181,66 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		defer b.wg.Done()
 		b.executePrompt(chatID, replyToID, prompt)
 	}(msg.Chat.ID, msg.MessageID, text)
+}
+
+func extractAttachment(msg *tgbotapi.Message) (fileID string, fileName string, ok bool) {
+	if msg.Document != nil {
+		name := msg.Document.FileName
+		if name == "" {
+			name = "document.bin"
+		}
+		return msg.Document.FileID, name, true
+	}
+	if len(msg.Photo) > 0 {
+		// Pick the highest-resolution photo variant (last element).
+		best := msg.Photo[len(msg.Photo)-1]
+		return best.FileID, "photo.jpg", true
+	}
+	return "", "", false
+}
+
+func (b *Bot) executeAttachment(chatID int64, replyToID int, fileID, fileName, caption string) {
+	statusMsgID := b.sendPlain(chatID, replyToID, "⏳ 正在下载附件并交给本地执行...")
+
+	fileURL, err := b.api.GetFileDirectURL(fileID)
+	if err != nil {
+		if statusMsgID != 0 {
+			b.deleteMessage(chatID, statusMsgID)
+		}
+		b.sendPlain(chatID, replyToID, fmt.Sprintf("❌ 获取附件下载链接失败: %v", err))
+		return
+	}
+
+	relPath, err := downloadAttachment(b.ctx, b.httpClient, fileURL, b.runner.WorkspaceDir(), fileName)
+	if err != nil {
+		if statusMsgID != 0 {
+			b.deleteMessage(chatID, statusMsgID)
+		}
+		b.sendPlain(chatID, replyToID, fmt.Sprintf("❌ 下载附件失败: %v", err))
+		return
+	}
+
+	prompt := buildAttachmentPrompt(relPath, caption)
+	res, runErr := b.runner.Run(b.ctx, prompt)
+
+	if statusMsgID != 0 {
+		b.deleteMessage(chatID, statusMsgID)
+	}
+
+	if errors.Is(runErr, runner.ErrBusy) {
+		b.sendPlain(chatID, replyToID, "⚠️ 当前已有任务正在运行，请等待完成或发送 /cancel 终止。")
+		return
+	}
+
+	reply := fmt.Sprintf("📎 已保存附件：%s\n\n%s", relPath, formatResult(res, runErr))
+	chunks := runner.ChunkText(reply, runner.TelegramMaxMessageRunes)
+	for i, chunk := range chunks {
+		replyID := 0
+		if i == 0 {
+			replyID = replyToID
+		}
+		b.sendPlain(chatID, replyID, chunk)
+	}
 }
 
 func (b *Bot) executePrompt(chatID int64, replyToID int, prompt string) {
@@ -223,7 +302,7 @@ func formatResult(res runner.Result, err error) string {
 func (b *Bot) helpText() string {
 	return fmt.Sprintf(
 		"bot-agy — 本地 Antigravity CLI 远程桥接\n\n"+
-			"直接发送文本即可连续多轮对话（锁定目录执行：%s）\n"+
+			"直接发送文字、图片或文件即可连续多轮对话（锁定目录执行：%s）\n"+
 			"• /new    — 清空上下文，开启全新对话（别名 /clear）\n"+
 			"• /status — 查看当前状态、对话轮数与工作目录\n"+
 			"• /cancel — 终止正在运行的任务\n"+

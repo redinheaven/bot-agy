@@ -1,7 +1,12 @@
 package telegram
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,5 +52,56 @@ func TestFormatResult(t *testing.T) {
 	failed := formatResult(runner.Result{}, errors.New("exec failed"))
 	if !strings.Contains(failed, "执行失败") {
 		t.Errorf("failed = %q, expected error notice", failed)
+	}
+}
+
+func TestSanitizeFilename(t *testing.T) {
+	cases := map[string]string{
+		"../../etc/passwd":             "passwd",
+		`C:\Windows\System32\calc.exe`: "calc.exe",
+		"report:2026?.pdf":             "report_2026_.pdf",
+		"测试图片.png":                     "测试图片.png",
+		"   ...  ":                     "file.bin",
+		"":                             "file.bin",
+	}
+	for in, want := range cases {
+		if got := sanitizeFilename(in); got != want {
+			t.Errorf("sanitizeFilename(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDownloadAttachmentAndPrompt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("sample-file-content"))
+	}))
+	defer srv.Close()
+
+	ws := t.TempDir()
+	relPath, err := downloadAttachment(context.Background(), srv.Client(), srv.URL+"/test.txt", ws, "../../notes.txt")
+	if err != nil {
+		t.Fatalf("downloadAttachment failed: %v", err)
+	}
+	if !strings.HasPrefix(relPath, ".inbox/") || !strings.HasSuffix(relPath, "_notes.txt") {
+		t.Fatalf("unexpected relPath: %q", relPath)
+	}
+
+	fullPath := filepath.Join(ws, filepath.FromSlash(relPath))
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		t.Fatalf("read saved file: %v", err)
+	}
+	if string(data) != "sample-file-content" {
+		t.Errorf("saved content = %q, want sample-file-content", string(data))
+	}
+
+	withCaption := buildAttachmentPrompt(relPath, "请总结这份笔记")
+	if !strings.Contains(withCaption, relPath) || !strings.Contains(withCaption, "请总结这份笔记") {
+		t.Errorf("unexpected prompt with caption: %q", withCaption)
+	}
+
+	noCaption := buildAttachmentPrompt(relPath, "")
+	if !strings.Contains(noCaption, relPath) || !strings.Contains(noCaption, "请先读取该文件") {
+		t.Errorf("unexpected prompt without caption: %q", noCaption)
 	}
 }

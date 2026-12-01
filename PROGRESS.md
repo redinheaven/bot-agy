@@ -15,6 +15,13 @@
 
 ## 变更记录
 
+### 2026-12-02 — 升级 v0.3.0：支持图片与文件传入链路
+- **图片与文档上传**（`internal/telegram/attachment.go`、`bot.go`）：
+  - 支持 Telegram 发送图片（自动取最高清原图）和任意文档/文件，支持附带配文（`Caption`）或不带配文。
+  - 复用代理友好 HTTP 客户端下载附件，强制文件名清洗（防目录穿越与非法字符）、20 MiB 大小上限，严格落盘至 `workspace_dir/.inbox/<timestamp>_<name>`。
+  - 将工作区相对路径与用户配文拼接后交给 `agy` 原生读图/读文件能力处理，全程零违规（13 个 Go 文件合规扫描 0 命中）。
+- **测试与发布**：新增 `TestSanitizeFilename` 与 `TestDownloadAttachmentAndPrompt` 离线单元测试，全量 `go vet` / `go test` 通过，更新 `README.md`（补充图片/文件用法及虚拟机 `--dangerously-skip-permissions` 提示），重新编译并发布 `v0.3.0` Release。
+
 ### 2026-12-01 — 升级 v0.2.0：支持多轮连续对话与 `/new` 清空上下文
 - **多轮上下文**（`internal/runner`）：基于官方 `agy -c`（`--continue`）参数实现按工作目录自动续聊——首轮执行 `agy -p`，后续自动追加 `-c` 延续同一对话，并记录当前对话轮数。
 - **清空上下文指令**（`internal/telegram`）：新增 `/new`（别名 `/clear`、`/reset`），一键清空对话状态让下一条消息开启全新对话；`/status` 同步展示当前对话轮数。
