@@ -1,0 +1,8 @@
+{
+  "bot_token": "REPLACE_WITH_YOUR_TELEGRAM_BOT_TOKEN",
+  "allowed_chat_id": 0,
+  "workspace_dir": "C:\\path\\to\\your-isolated-workspace",
+  "cli_command": "agy",
+  "cli_args": ["-p"],
+  "timeout_seconds": 900
+}

@@ -1,0 +1,11 @@
+# Local secrets and runtime config
+config.json
+*.lock
+
+# Build outputs
+bot-agy
+bot-agy.exe
+*.exe
+
+# Upstream reference clone
+upstream/
