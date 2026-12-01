@@ -15,6 +15,10 @@
 
 ## 变更记录
 
+### 2026-12-01 — 重写小白向 README 并推送至 GitHub
+- **重写 `README.md`**：按普通人视角重构为三大板块（这是什么与解决了什么问题、为什么不违反 Google 政策、基于实机踩坑经验的零基础 5 步保姆级教程）。
+- **发布至 GitHub**：初始化 Git 仓库并推送公开仓库 `https://github.com/redinheaven/bot-agy`（`.gitignore` 已隔离 `config.json`、`upstream/` 与 `*.exe`）。
+
 ### 2026-12-01 — Win10 Hyper-V 实机联调通过与无黑框托盘版交付
 - **实机联调通过**：在本机 Win10 Hyper-V 隔离虚拟机中使用测试小号完成端到端验证：
   - `/status` 正常返回空闲状态与锁定目录 `C:\bot-agy\workspace`。
